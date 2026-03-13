@@ -1,4 +1,4 @@
 from .predictor import StudentRiskPredictor
-from .features import FeatureEngine
+from .train import train
 
-__all__ = ['StudentRiskPredictor', 'FeatureEngine']
+__all__ = ['StudentRiskPredictor', 'train']

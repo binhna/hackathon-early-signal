@@ -24,6 +24,8 @@ notebooks/
 examples/
 instructions/
 data/
+catboost_info/
+models/
 
 # Data outputs (generated files)
 data/predictions.csv

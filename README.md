@@ -2,7 +2,7 @@
 
 **Predict which students will struggle BEFORE they fail.**
 
-A real-time predictive system that identifies at-risk students from writing feedback data. Works with as little as one submission.
+A real-time ML-powered system that identifies at-risk students from writing feedback data. Works with as little as one submission.
 
 ## The Problem
 
@@ -10,71 +10,94 @@ Universities react to failure instead of preventing it. By the time a student fa
 
 ## Our Solution
 
-An AI-powered predictor that:
-- ✅ Identifies struggling students from their first submission
-- ✅ Detects declining performance trends
-- ✅ Provides specific, actionable recommendations
-- ✅ Works in real-time as new submissions arrive
+An XGBoost classifier trained on balanced augmented student data that:
+- Identifies struggling students from their first submission
+- Detects declining and stagnating performance trends
+- Provides specific, actionable recommendations
+- Gets more accurate as students submit more work
 
 ## Quick Start
 
-### 1. Analyze Your Data
+### 1. Train the Model
 ```bash
-python app.py data/raw_all.csv
+python -c "from src.models import train; train()"
+```
+
+Trains on historical data, saves model to `models/xgboost_balanced.pkl`.
+
+### 2. Run Predictions
+```bash
+python app.py
 ```
 
 Generates `data/predictions.csv` with risk scores for all students.
 
-### 2. Launch Dashboard
+### 3. Launch Dashboard
 ```bash
 streamlit run src/dashboard/app.py
 ```
 
 Interactive dashboard at `http://localhost:8501`
 
-### 3. See Examples
-```bash
-python example_usage.py
+## How It Works
+
+### Training (Notebook 6 approach)
+
+**Ground truth labeling** — students with 3+ submissions are labeled as "struggling" if:
+- Average performance < 60%, OR
+- Declining trend with final performance < 70%, OR
+- Persistent high errors (>50 annotations) in later submissions
+
+**Balanced augmentation** — to handle class imbalance (only ~8% struggling):
+- Struggling students → ALL partial histories (3, 4, …, N submissions)
+- Not-struggling students → subsampled partial histories to match struggling count
+- Result: ~25% struggling in training data, model split by student to prevent leakage
+
+**Model** — XGBoost with `scale_pos_weight` tuned to residual class ratio after augmentation.
+
+### Features
+
+Dynamic features that adapt to however many submissions are available:
+
+| Submissions | Features available |
+|---|---|
+| n ≥ 1 | Latest scores, error rates, aggregates (avg/min/max) |
+| n ≥ 2 | Trend: percentage change, improvement rate, first-last ratio |
+| n ≥ 3 | Progression: stagnation flag, first-half vs second-half, volatility |
+
+**Percentage scoring** — zero scores mean "Not Applicable" and are excluded:
+```
+CT=3, Structure=3, Language=4, Grammar=0, Sources=0
+→ (3+3+4) / 3 / 5.0 * 100 = 66.6%   ✓
+→ NOT (3+3+4+0+0) / 5 / 5.0 * 100 = 40%  ✗
 ```
 
-Shows how to use the predictor in real-world scenarios.
+### Risk Levels
 
-## Key Features
+The ML model outputs a probability P(struggling), mapped to:
+- **HIGH** (P ≥ 0.60): Immediate intervention required
+- **MEDIUM** (0.35 ≤ P < 0.60): Proactive support recommended
+- **LOW** (P < 0.35): Monitor and encourage
 
-### Real-Time Prediction
-- Works with just 1 submission (no waiting for failure)
-- Predicts risk immediately when new data arrives
-- Updates predictions as students submit more work
+Fallback to rule-based scoring if no trained model is found.
 
-### Percentage-Based Scoring
-Fair comparison across all students:
-- Handles "Not Applicable" (0) scores correctly
-- Student A with 3 applicable dimensions comparable to Student B with 5
-- Example: CT=3, Structure=3, Language=4, Grammar=0, Sources=0
-  - Calculates: (3+3+4)/3 = 3.33/5.0 = **66.6%**
-  - NOT: (3+3+4+0+0)/5 = 2.0/5.0 = 40% (incorrect!)
+### Model Performance (Test Set)
 
-### Multi-Dimensional Analysis
-Detects risk from multiple signals:
-- **Scores**: Critical thinking, structure, grammar, language, sources
-- **Performance Level**: 0-100% (50%=failing, 60%=passing, 70%+=good)
-- **Trends**: Improving, declining, or stagnating
-- **Behavior**: Error patterns, progress claims vs reality
-- **Engagement**: Submission frequency and timing
+| Metric | Score |
+|--------|-------|
+| Precision | 0.757 |
+| Recall | 0.548 |
+| F1 Score | 0.636 |
+| Accuracy | 0.840 |
 
-### Actionable Recommendations
-Not just "at risk" - specific interventions:
-- Critical Thinking Workshops
-- Grammar & Writing Tutoring
-- Research Skills Training
-- Academic Advisor Consultations
+Evaluated on 4,135 held-out samples from 3,092 students unseen during training.
 
 ## Results
 
-From analyzing 37,298 students with percentage-based scoring:
-- **729 (2.0%)** High Risk - need immediate intervention (avg performance <60%)
-- **7,041 (18.9%)** Medium Risk - need proactive support (60-70% performance)
-- **29,528 (79.2%)** Low Risk - on track (>70% performance)
+From analyzing 37,298 students with the trained ML model:
+- **3,840 (10.3%)** High Risk — need immediate intervention
+- **5,824 (15.6%)** Medium Risk — need proactive support
+- **27,634 (74.1%)** Low Risk — on track
 
 ## Project Structure
 
@@ -82,197 +105,71 @@ From analyzing 37,298 students with percentage-based scoring:
 early-signal/
 ├── src/
 │   ├── models/
-│   │   ├── features.py      # Feature extraction
-│   │   └── predictor.py     # Risk prediction model
+│   │   ├── features.py      # Dynamic feature extraction
+│   │   ├── train.py         # NB6 training pipeline
+│   │   └── predictor.py     # ML predictor (rule-based fallback)
 │   └── dashboard/
-│       └── app.py           # Interactive dashboard
+│       └── app.py           # Interactive Streamlit dashboard
+├── models/
+│   ├── xgboost_balanced.pkl # Trained model
+│   └── feature_names.pkl    # Feature list for inference
+├── notebooks/               # Exploration and model development
 ├── data/
-│   ├── raw_all.csv          # Input data
-│   └── predictions.csv      # Generated predictions
+│   └── raw_all.csv          # Input data
 ├── app.py                   # Main entry point
-├── example_usage.py         # Usage examples
-└── README.md
+└── requirements.txt
 ```
 
-## Usage Examples
+## Usage
 
-### Example 1: Predict for a New Student
+### Predict for a new student (real-time)
 ```python
 from src.models import StudentRiskPredictor
 import pandas as pd
 
-# New submission just came in
-submission = pd.DataFrame([{
+predictor = StudentRiskPredictor()   # loads trained model automatically
+
+result = predictor.predict(pd.DataFrame([{
     'date': pd.Timestamp.now(),
-    'critical_thinking_score': 2.0,  # Low
+    'critical_thinking_score': 2.0,
+    'structure_score': 0,            # 0 = N/A for this submission
     'grammar_score': 2.5,
     'language_score': 3.5,
-    'grammar_annotations': 45,  # Many errors
+    'use_of_sources_score': 0,
+    'grammar_annotations': 45,
+    'language_annotations': 8,
+    'use_of_sources_annotations': 0,
+    'word_count': 800,
     'document_progress': "It's my first draft"
-}])
+}]))
 
-# Predict risk
-predictor = StudentRiskPredictor()
-result = predictor.predict(submission)
-
-print(f"Risk Level: {result['risk_level']}")
-print(f"Risk Score: {result['risk_score']}/100")
-print(f"Recommendations: {result['recommendations']}")
-
-# In production: trigger alerts if HIGH risk
-if result['risk_level'] == 'HIGH':
-    send_alert_to_advisor(result)
+print(result['risk_level'])       # HIGH / MEDIUM / LOW
+print(result['risk_score'])       # 0-100
+print(result['risk_factors'])     # reasons
+print(result['recommendations'])  # interventions
 ```
 
-### Example 2: Detect Declining Performance
+### Retrain the model
 ```python
-# Student has submitted before - check if improving
-history = database.get_student_submissions(student_id)
-result = predictor.predict(history)
-
-# Check for decline
-if 'Declining' in result['risk_factors']:
-    escalate_to_advisor(student_id, result)
+from src.models import train
+train(data_path='data/raw_all.csv', model_dir='models')
 ```
 
-### Example 3: Weekly Batch Analysis
+### Batch predictions
 ```python
-# Analyze all students at once
-df = pd.read_csv('data/raw_all.csv')
-results = predictor.predict_batch(df)
-
-# Generate report
-high_risk = results[results['risk_level'] == 'HIGH']
-high_risk.to_csv('weekly_report.csv')
-send_email_to_advisors(high_risk)
-```
-
-## How It Works
-
-### Risk Scoring Algorithm
-
-The predictor calculates a composite risk score (0-100) based on:
-
-1. **Academic Performance** (0-30 points)
-   - Average scores across all dimensions
-   - Focus on critical thinking deficits
-
-2. **Critical Thinking** (0-20 points)
-   - Most predictive of future failure
-   - Weighted heavily in risk calculation
-
-3. **Error Patterns** (0-15 points)
-   - High grammar annotation counts
-   - Persistent errors across submissions
-
-4. **Performance Trends** (0-20 points)
-   - Declining scores over time
-   - No improvement despite multiple attempts
-
-5. **Behavioral Flags** (0-15 points)
-   - Overconfidence (claiming ready despite low scores)
-   - Stagnation patterns
-
-### Risk Levels
-- **HIGH (60-100)**: Immediate intervention required
-- **MEDIUM (35-59)**: Proactive support recommended
-- **LOW (0-34)**: Monitor and encourage
-
-## API Integration
-
-The predictor is designed for easy integration:
-
-```python
-# FastAPI example
-from fastapi import FastAPI
-from src.models import StudentRiskPredictor
-
-app = FastAPI()
-predictor = StudentRiskPredictor()
-
-@app.post("/predict")
-async def predict_risk(submission: dict):
-    df = pd.DataFrame([submission])
-    result = predictor.predict(df)
-    return result
-```
-
-## Data Requirements
-
-### Minimum Required Fields
-- `date`: Submission timestamp
-- `critical_thinking_score`: 0-5 (0 = N/A)
-- `grammar_score`: 0-5
-- `language_score`: 0-5
-- `grammar_annotations`: Number of errors flagged
-
-### Optional (Improves Accuracy)
-- `use_of_sources_score`: 0-5
-- `language_annotations`: Number count
-- `document_progress`: Stage (first draft, almost ready, etc.)
-- Student metadata (name, institution, year level)
-
-## ROI & Impact
-
-### For Universities
-- **30-50% reduction** in failure rates (industry benchmark for early intervention)
-- Better retention and graduation rates
-- Data-driven resource allocation
-
-### For Students
-- Get help before it's too late
-- Personalized support based on specific needs
-- Better chance of academic success
-
-### For Studiosity
-- New premium analytics product
-- Stronger institutional partnerships
-- Competitive differentiation
-
-## Installation
-
-```bash
-# Install dependencies
-pip install -r requirements.txt
-
-# Run predictions
-python app.py
-
-# Launch dashboard
-streamlit run src/dashboard/app.py
+results = predictor.predict_batch(pd.read_csv('data/raw_all.csv'))
+results.to_csv('data/predictions.csv', index=False)
 ```
 
 ## Requirements
 
 ```
-pandas>=2.0.0
-numpy>=1.24.0
-streamlit>=1.28.0
-plotly>=5.17.0
+pandas, numpy, xgboost, scikit-learn, lightgbm, catboost
+streamlit, plotly, matplotlib, seaborn
 ```
 
-## Next Steps
-
-### Phase 1: Pilot (2 weeks)
-- Deploy with 2-3 partner institutions
-- Validate predictions against actual outcomes
-- Gather feedback from advisors
-
-### Phase 2: ML Enhancement (1 month)
-- Train XGBoost/Random Forest models on historical data
-- Compare performance vs rule-based system
-- A/B test intervention effectiveness
-
-### Phase 3: Integration (3 months)
-- Real-time streaming updates
-- LMS integration (Canvas, Blackboard)
-- Automated email alerts
-- Mobile app for advisors
+Install: `pip install -r requirements.txt`
 
 ## License
 
-MIT License - Built for the Studiosity Hackathon 2026
-
----
-
-**Help students succeed before they struggle.** 🎓
+MIT License — Built for the Studiosity Hackathon 2026
